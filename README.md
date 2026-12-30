@@ -1,372 +1,287 @@
-# GNNs for high-throughput screening datasets
+##
+![](main-figure.png)
 
-## Abstract
-We investigate the potential of graph neural networks (GNNs) for transfer learning and improving molecular property prediction on sparse and expensive to acquire high-fidelity data by leveraging low-fidelity measurements as an inexpensive proxy for a targeted property of interest. This problem arises in discovery processes that rely on funnels or screening cascades for trading off the overall costs against throughput and accuracy. Typically, individual stages in these processes are loosely connected and each one generates data at different scale and fidelity. We consider this setup holistically and demonstrate empirically that existing transfer learning techniques for GNNs are generally unable to harness the information from multi-fidelity cascades. We propose several effective transfer learning approaches based on GNNs including: i) feature augmentation using the outputs of supervised models trained on low-fidelity data (e.g. latent space embeddings or predictions generated using supervised variational graph autoencoders), and ii) transfer learning with adaptive readouts, where pre-training and fine-tuning the readout layer plays a key role in improving the performance on sparse tasks. We study both a transductive setting, where each high-fidelity data point has an associated low-fidelity measurement, as well as the more challenging inductive setup where low-fidelity measurements are not available and need to be extrapolated, which is common in drug discovery. Our empirical evaluation involves a novel drug discovery collection of more than 28 million unique experimental protein-ligand interactions across 37 different targets and 12 quantum properties from the dataset QMugs, along with baselines ranging from GNNs to random forests and support vector machines. The results indicate that transfer learning leveraging low-fidelity evaluations can improve the accuracy of predictive models on sparse tasks by up to eight times while using an order of magnitude less high-fidelity training data. Moreover, the proposed methods consistently outperform existing transfer learning strategies for graph-structured data on the drug discovery and quantum mechanics datasets.
+# HTS-GNN
 
-## General
-This repository contains the source code for all the machine learning models presented in the **Transfer learning with graph neural networks for improved molecular property prediction in the multi-fidelity setting** paper, as well as instructions on how to run the models and collect metrics.
+A pipeline for retrieving, preprocessing, and training graph neural networks (GNNs) on publicly available high-throughput screening (HTS) data.
 
-The public multi-fidelity datasets are now part of a collection named **MF-PCBA** (Multi-Fidelity PubChem BioAssay). The datasets are accessible through a separate repository: [https://github.com/davidbuterez/mf-pcba/](https://github.com/davidbuterez/mf-pcba/)
+## Overview
 
-To minimise possible points of failure, the data acquisition and modelling workflows are split into different steps.
+`hts-gnn` provides a combined workflow for building molecular GNN models from publicly accessible HTS campaigns. The repository brings together three main stages:
 
-## Reproducibility
-All the drug discovery data splits for the non-proprietary data are available in the [MF-PCBA repository](https://github.com/davidbuterez/mf-pcba/), with the QMugs data splits available [here](https://github.com/davidbuterez/multi-fidelity-gnns-for-drug-discovery/tree/main/assemble_QMugs/data_indices). The training code sets a global seed using `pytorch_lightning.seed_everything(0)`, which covers PyTorch, NumPy and Python random number generators.
+1. **Data acquisition:** Retrieve screening data and associated molecular information from PubChem BioAssay.
+2. **Data preprocessing:** Clean and prepare assay data, transform activity measurements, and generate training, validation, and test datasets.
+3. **Model training and prediction:** Train GNN models on molecular structures and use trained models to generate predictions for held-out compounds.
 
-## Example/Demo
-An example drug discovery multi-fidelity dataset (AID 1445) is provided in the directory [example_data](https://github.com/davidbuterez/multi-fidelity-gnns-for-drug-discovery/tree/main/example_data). The subdirectory `SD` contains a single .csv file (`SD.csv`) corresponding to the low-fidelity data available in this assay. The subdirectory `DR` contains `train.csv`, `validate.csv`, and `test.csv` files corresponding to a train/validation/test split of high-fidelity DR data (the same as the output of the MF-PCBA data acquisition workflow below). The provided high-fidelity example dataset also includes low-fidelity (SD) embeddings for each molecule from separate SD models (based on sum or Set Transformer readouts). Low-fidelity embeddings can be added to the training files following the instructions below.
+The repository is designed to make it easier to move from publicly available experimental screening data to trained molecular machine learning models.
 
-The following code can be used to train a base (non-augmented) high-fidelity model for the example dataset (replace the input/output directories):
-```
-python -m multifidelity_gnn.train.train_high_fidelity
---data-path example_data/DR --target-label DR --node-latent-dim 50 --smiles-column neut-smiles
---max-atomic-number 35 --max-num-atoms-in-mol 48 --id-column CID --use-vgae --num-layers 3 --conv GCN
---use-batch-norm --gnn-intermediate-dim 256 --no-use-cuda --task-type regression --batch-size 32
---logging-name AID1445_HF_demo --out-dir out_HF
-```
+The codebase was developed using a combination of ideas and implementations from David Buterez's [`mf-pcba`](https://github.com/davidbuterez/mf-pcba) and [`multi-fidelity-gnns-for-drug-discovery-and-quantum-mechanics`](https://github.com/davidbuterez/multi-fidelity-gnns-for-drug-discovery-and-quantum-mechanics) repositories. These projects provide the foundation for the data handling and multi-fidelity GNN approaches used here. This repository combines and adapts those components into a more direct workflow for working with individual public HTS campaigns.
 
-Training a model with experimentally-determined low-fidelity labels:
-```
-python -m multifidelity_gnn.train.train_high_fidelity
---data-path example_data/DR --target-label DR --node-latent-dim 50 --smiles-column neut-smiles
---max-atomic-number 35 --max-num-atoms-in-mol 48 --id-column CID --use-vgae --num-layers 3 --conv GCN
---use-batch-norm --gnn-intermediate-dim 256 --no-use-cuda --task-type regression --batch-size 32
---logging-name AID1445_HF_LBL_demo --out-dir out_HF --lbl-or-emb lbl --auxiliary-dim 1
---train-auxiliary-data-column-name SD --eval-auxiliary-data-column-name SD
+## Example dataset: APOBEC3A
 
-```
+The included example uses publicly available HTS data targeting **APOBEC3A (A3A)**, a human cytidine deaminase encoded by the *APOBEC3A* gene.
 
-Training a model with separately-computed low-fidelity embeddings:
-```
-python -m multifidelity_gnn.train.train_high_fidelity
---data-path example_data/DR --target-label DR --node-latent-dim 50 --smiles-column neut-smiles
---max-atomic-number 35 --max-num-atoms-in-mol 48 --id-column CID --use-vgae --num-layers 3 --conv GCN
---use-batch-norm --gnn-intermediate-dim 256 --no-use-cuda --task-type regression --batch-size 32
---logging-name AID1445_HF_LBL_demo --out-dir out_HF --lbl-or-emb emb --auxiliary-dim 256
---train-auxiliary-data-column-name STEmbeddings --eval-auxiliary-data-column-name STEmbeddings
-```
+### Why APOBEC3A?
 
-Note that `--train-auxiliary-data-column-name` and `--eval-auxiliary-data-column-name` can be set to different values to replicate the hybrid experiments described in the paper.
+APOBEC3A is an important enzyme in cancer biology. Although APOBEC family enzymes have normal roles in innate immunity, APOBEC3A can also introduce mutations into cellular DNA through cytidine deamination. APOBEC-associated mutational signatures are prevalent across multiple cancer types, and APOBEC3A has been identified as an important contributor to cancer-associated mutagenesis.
 
-The training script above will produce a `test_metrics.npy` file containing the test set metrics and a `test_output.npy` file containing the predictions for the test set (all generated files are located in the output directory provided to the training script).
+Consequently, identifying small molecules that inhibit APOBEC3A is of interest for understanding and potentially modulating APOBEC-associated mutagenesis.
 
-The high-fidelity models above are quick enough to require around 1 second per epoch, and less than 1 minute overall training time for the entire training run on a modern laptop. These times are achieved without using a graphics processing unit (CUDA). CUDA is recommended for the larger low-fidelity datasets.
+### PubChem assay data
 
-Please check the **Requirements/installation** section below for details regarding the software versions that were tested and compatible hardware.
+The example data originate from the Sanford-Burnham Center for Chemical Genomics and are publicly available through [PubChem BioAssay](https://pubchem.ncbi.nlm.nih.gov/).
 
-## QMugs
-The SMILES-encoded QMugs dataset can be obtained from the official repository ([ETH Library Collection service](https://www.research-collection.ethz.ch/handle/20.500.11850/482129)). In particular, we use the `summary.csv` file. All the splits described in the paper can be assembled by using the `chembl_id` and `conf_id` indices provided in this repository ([assemble_QMugs/data_indices](https://github.com/davidbuterez/multi-fidelity-gnns-for-drug-discovery/tree/main/assemble_QMugs/data_indices)), as exemplified in the [assemble_QMugs/assemble_QMugs.ipynb](https://github.com/davidbuterez/multi-fidelity-gnns-for-drug-discovery/tree/main/assemble_QMugs/assemble_QMugs.ipynb) notebook. We have further removed molecules that were more than 5 standard deviations away from the mean (for each of the 12 properties, for both DFT and GFN2-xTB), removing slightly over 1% of the total number of molecules.
+Two assays are used:
 
-All the deep learning training code available in this repository is exemplified on drug discovery data can be used seamlessly with the QMugs data.
+| PubChem AID | Screening type | Description |
+|---|---|---|
+| [493011](https://pubchem.ncbi.nlm.nih.gov/bioassay/493011) | Primary screen | Single-dose high-throughput screening for APOBEC3A inhibitors |
+| [504724](https://pubchem.ncbi.nlm.nih.gov/bioassay/504724) | Confirmatory screen | Dose-response confirmation of APOBEC3A inhibitor candidates |
 
-## Workflows
-### 0. Data acquisition
-1. Download one dataset or a selection of datasets using the code and instructions from the MF-PCBA repository. For example, the following command downloads the AID 1445 dataset to a `save_dir` directory:
+The primary assay measures compound activity at a single concentration. The confirmatory assay evaluates selected compounds across a range of concentrations to provide dose-response measurements, including IC50 values.
 
-```
-python pubchem_retrieve.py --AID "1445"
---list_of_sd_cols "Primary Inhibition" "Primary Inhibition Rep 2" "Primary Inhibition Rep 3" 
---list_of_dr_cols "IC50" --transform_dr "pXC50" --save_dir <save_dir>
-```
+Both datasets are retrieved from PubChem using the repository's data acquisition script. The example workflow downloads the primary screen's activity measurements and the confirmatory screen's dose-response measurements, although the currently provided training example uses the primary screen only.
 
-2. The step above downloaded and filtered the data corresponding to AID 1445. To obtain train, validation, and test sets, the `split_DR_with_random_seeds.ipynb` notebook available in the MF-PCBA repository can be used. The same 5 random split seeds as used in the paper are provided in the MF-PCBA repository and are used by default. After this step, the high-fidelity DR data is split into train, validation, and test sets 5 different times, with the resulting `.csv` files being saved in different directories:
+## Multi-fidelity screening workflow
 
-```
-parent_dir/
-├── 0/
-│   ├── train.csv
-│   ├── validate.csv
-│   └── test.csv
-├── 1/
-│   ├── train.csv
-│   ├── validate.csv
-│   └── test.csv
-| ...
-└──
-...
+HTS campaigns commonly use screening cascades in which compounds are evaluated at different stages.
+
+A typical workflow begins with a large primary screen, often conducted at a single concentration, followed by smaller confirmatory screens that provide more detailed measurements. These stages differ in throughput, cost, and experimental resolution.
+
+This creates a multi-fidelity learning problem:
+
+- **Primary screening:** A larger dataset with relatively inexpensive, lower-resolution measurements.
+- **Confirmatory screening:** A smaller dataset with more detailed measurements, such as dose-response-derived IC50 values.
+
+The repository includes code for both stages of this workflow:
+
+1. Training a GNN using primary HTS screening data.
+2. Fine-tuning a pretrained model using confirmatory screening data.
+
+The intended approach is to first learn molecular representations from the larger primary screening dataset and then adapt the model to the smaller confirmatory dataset.
+
+The A3A example includes both the primary and confirmatory assay data, but currently demonstrates only the primary-screen training workflow. The confirmatory fine-tuning script is included for users interested in extending the example to the second screening stage.
+
+## Installation
+
+The project uses Conda to manage its Python environment.
+
+### 1. Clone the repository
+
+```bash
+git clone https://github.com/jlmartin3/hts-gnn.git
+cd hts-gnn
 ```
 
-### 1. Training non-augmented models and models augmented with low-fidelity labels
-These models do not require a separate low-fidelity modelling phase and can be applied directly to high-fidelity data with train, validation, and test splits. High-fidelity model training is handled by the Python script `train_high_fidelity.py`. An example:
+### 2. Create the Conda environment
 
-```
-python -m multifidelity_gnn.train.train_high_fidelity
---data-path <directory containing train/val/test files>
---out-dir <directory where checkpoints and metrics are saved>
---target-label HF --node-latent-dim 50 --smiles-column neut-smiles
---max-atomic-number 35 --max-num-atoms-in-mol 48 --id-column CID --use-vgae --num-layers 3
---conv GCN --use-batch-norm --gnn-intermediate-dim 256 --logging-name <LOG-NAME>
---task-type regression --no-use-cuda
+```bash
+conda env create -f environment.yml
 ```
 
-The arguments specify a model with a node dimension of 50, 3 GCN layers and our supervised VGAE architecture (`--use-vgae`), with an intermediate dimension in the graph layers of 256, and with batch normalisation between the graph layers. Furthermore, the  training command specifies a maximum atomic number of 35 and the maximum number of atoms in a molecule of 48 for this dataset, as well as the fact that this is a regression task and that this model is trained on a CPU (`--no-use-cuda`). Furthermore, the command specifies certain attributes specific to the dataset, such as the target label (column in the `.csv` file) to predict, in this case 'DR', the name of the SMILES column, in this case `neut-smiles`, and the name of the column containing each molecule's/compound's ID, in this case `CID`. This last option can be set to any column containing unique, identifying information (for example, SMILES for a curated dataset).
+### 3. Activate the environment
 
-The model above corresponds to a 'base' (non-augmented) model that does not use low-fidelity information in any way. To augment the model with such data, the following arguments must be added:
-
-```
---lbl-or-emb lbl --auxiliary-dim 1 --train-auxiliary-data-column-name <TRAIN-COL> --eval-auxiliary-data-column-name <EVAL-COL>
+```bash
+conda activate hts-gnn
 ```
 
-In this case, we want to augment using labels, so the auxiliary dimension is 1. We also provide the name of the columns containing the low-fidelity labels in the train/validation/test `.csv` files. The low-fidelity SD label is included by default in all DR files obtained from the MF-PCBA collection. Note that the data columns given by `--train-auxiliary-data-column-name` and `--eval-auxiliary-data-column-name` must be present for all molecules in all 3 files: train, validation, and test. The two options can be used to perform hybrid experiments where one type of augmentation is used during training, and another during evaluation. For normal, non-hybrid augmentation experiments, the two options should be set to the same value.
+### 4. Verify the installation
 
-
-### 2. Augmenting with low-fidelity embeddings or predicted labels
-Augmenting with low-fidelity embeddings or predicted labels requires training a separate supervised VGAE or vanilla GNN model exclusively on the entirety of the low-fidelity data, then extracting the corresponding embeddings/predictions.
-
-#### a. Training a low-fidelity model
-This task is handled with the Python script `train_low_fidelity.py`, which is very similar in usage to `train_high_fidelity.py`. An example:
-
-```
-python -m multifidelity_gnn.train.train_low_fidelity --data-path example_data/SD/SD.csv --low-fidelity-label SD --node-latent-dim 50
---graph-latent-dim 256 --out-dir out_SD --smiles-column neut-smiles --max-atomic-number 53 --max-num-atoms-in-mol 124
---readout set_transformer --id-column CID --monitor-loss-name train_total_loss --use-vgae --num-layers 3 --conv GCN
---use-batch-norm --num-epochs 1 --gnn-intermediate-dim 256 --use-cuda --logging-name AID1445_LF_ST --batch-size 512
---dataloader-num-workers 12 --set-transformer-hidden-dim 1024 --set-transformer-num-heads 16 --set-transformer-num-sabs 2
---set-transformer-dropout 0.0
+```bash
+python -c "import torch, torch_geometric, rdkit; print('PyTorch:', torch.__version__); print('PyG:', torch_geometric.__version__); print('RDKit:', rdkit.__version__); print('CUDA available:', torch.cuda.is_available())"
 ```
 
-By default, CUDA is used due to the large number of low-fidelity training points. The example here uses the Set Transformer readout (`set_transformer`) as it is the only one that is effective in this learning task. Alternatively, the readout can be set to `global_add_pool`, and all the `--set-transformer-` options should be dropped.
+The supplied environment specification includes the Python dependencies, PyTorch, and PyTorch Geometric.
 
+The environment was successfully recreated and tested on the Linux system described below. CUDA-enabled training requires a compatible NVIDIA GPU and driver.
 
-#### b. Extracting the molecular/graph embeddings and the predicted low-fidelity values
-Once the model has finished training, it can be loaded up from the latest checkpoint to produce graph embeddings and predicted labels for all the low-fidelity molecules in the dataset.
+An additional `conda-linux-64-explicit.txt` file is provided as a platform-specific package specification for Linux x86-64 systems.
 
-This task is covered by the same `train_low_fidelity.py` script, but a checkpoint path (`--ckpt-path`) must be specified, and the boolean option `--load-ckpt-and-generate-embs` must be enabled:
+## Example workflow: APOBEC3A
 
-```
-python -m multifidelity_gnn.train.train_low_fidelity --data-path example_data/SD/SD.csv --low-fidelity-label SD --node-latent-dim 50
---graph-latent-dim 256 --out-dir out_SD --smiles-column neut-smiles --max-atomic-number 53 --max-num-atoms-in-mol 124
---readout set_transformer --id-column CID --monitor-loss-name train_total_loss --use-vgae --num-layers 3 --conv GCN
---use-batch-norm --num-epochs 1 --gnn-intermediate-dim 256 --use-cuda --logging-name AID1445_LF_ST --batch-size 512
---dataloader-num-workers 12 --set-transformer-hidden-dim 1024 --set-transformer-num-heads 16 --set-transformer-num-sabs 2
---set-transformer-dropout 0.0 --ckpt-path <CKPT-PATH> --load-ckpt-and-generate-embs
-```
+The following commands demonstrate the complete primary-screen workflow using the included A3A example.
 
-Note that the same settings that were used in `train_sd.py` must be used here as well, with only the last two options being new. The above script saves three files in the `out-dir`:
+### 1. Retrieve assay data
 
-- `low_fidelity_graph_embeddings.npy` -- the graph embeddings for each low-fidelity molecule in a NumPy array
-- `low_fidelity_predictions.npy` -- the predicted SD activity values for each low-fidelity molecule in a NumPy array
-- `low_fidelity_true.npy` -- the actual/ground truth low-fidelity activity values (same as in the original low-fidelity `.csv` file) in a NumPy array
+The `pubchem_retrieve.py` script downloads the primary and confirmatory assay data from PubChem.
 
-#### c. Joining the embeddings/predicted low-fidelity values to the `.csv` files
-Assuming that the corresponding data frame (`df`) and the embeddings NumPy array (`arr`) have been loaded, the format expected by the training code can be performed by the simple command:
-```
-df['Embeddings'] = arr.tolist()
-```
-and for the predicted labels simply:
-```
-df['PredLF'] = arr
+```bash
+python pubchem_retrieve.py \
+    --AID "493011" \
+    --list_of_sd_cols "%Activity at 20 uM" \
+    --list_of_dr_cols "IC50_Mean" \
+    --transform_dr "pXC50" \
+    --AID_DR "504724" \
+    --save_dir retrieved_data
 ```
 
-Generally, we compute the molecular embeddings and the predicted labels for the entire low-fidelity dataset and then add them to the corresponding low-fidelity data frame. Alternatively, any data set (.csv) file can be provided to `train_low_fidelity.py` with a corresponding checkpoint file.
+This retrieves:
 
-#### d. Transition to high-fidelity data and split into train/validation/test sets
-Assuming that at the previous step the low-fidelity embeddings and predictions were appended to the low-fidelity data frame, a further step might be required in order to make this information available in the high-fidelity data frame. If a high-fidelity data frame (`df_hq`) without any low-fidelity information and a low-fidelity data frame (`df_lq`) from the previous step are available, then one can simply perform a merge operation:
+- Single-dose activity measurements from AID 493011.
+- Dose-response measurements from AID 504724.
+- Associated molecular information and assay data.
 
-```
-df_hq_with_lq = df_hq.merge(df_lq, on='CID')
-```
-Here, `CID` is a unique identifier present for every molecule.
+The retrieved files are organized under:
 
-If the low-fidelity embeddings and predicted labels were generated directly for the high-fidelity subset of molecules, then this merge step is not necessary, as the arrays can be simply appended to the high-fidelity data frame as in the previous step.
-
-Finally, a high-fidelity data frame with all the necessary information can be split into train, validation, and test sets using the code available in the MF-PCBA repository for the drug discovery data, or by using the information provided in this repository for QMugs.
-
-#### e. Training a high-fidelity model augmented with low-fidelity information
-With the appropriate data (`.csv` files containing the embeddings and/or predicted labels), the training command for `train_high_fidelity.py` requires minimal changes:
-
-```
---lbl-or-emb emb  --auxiliary-data-column-name Embeddings  --auxiliary-dim 256
+```text
+retrieved_data/
+└── AID504724-493011/
+    ├── SD.csv
+    ├── DR.csv
+    └── metadata.json
 ```
 
-Since the graph embedding dimension was set to 256 in the low-fidelity modelling step with Set Transformer readouts (`--graph-latent-dim 256`).
+### 2. Clean and split the primary-screen data
 
+The `data_splitting.py` script prepares the primary-screen dataset and generates training, validation, and test splits.
 
-### 3. Shallow (RF/SVM) models
-The training scripts for RF and SVM perform hyperparameter optimisation by default and will use all the available CPU cores for the algorithms that allow this option. The scripts also assume that the provided train/validation/test `.csv` files are formatted according to the examples discussed above. So far, we have used the shallow models only for the drug discovery data. As a result, the naming scheme for the arguments reflects this (SD/DR instead of low-fidelity/high-fidelity).
-
-The training script will save the trained models, predictions and metrics in a provided save directory. RF and SVM are provided in the same script (`train_shallow_high_fidelity.py`).
-
-An RF example:
-
-```
-python -m multifidelity_gnn.train.train_shallow_high_fidelity --data-path example_data/DR --smiles-column neut-smiles
---DR-label DR --fp-or-pc fp --rf-or-svm rf --task-type regression --save-path out_shallow
+```bash
+python data_splitting.py \
+    --input retrieved_data/AID504724-493011/SD.csv \
+    --output-dir split_data/AID504724-493011 \
+    --seed 123777
 ```
 
-The selection of RF or SVM models is made using the `--rf-or-svm` option (possible values: `rf`, `svm`). In addition, the used input type can be set to fingerprints (`--fp-or-pc fp`) or RDKit Physical-Chemical descriptors (`--fp-or-pc pc`).
+The resulting directory structure is:
 
-As for the deep learning models, the shallow models can be augmented with low-fidelity labels:
-
-```
-python -m multifidelity_gnn.train.train_shallow_high_fidelity --data-path example_data/DR --smiles-column neut-smiles
---DR-label DR --fp-or-pc fp --rf-or-svm rf --task-type regression --save-path out_shallow
---lbl-or-emb lbl --train-SD-label SD --eval-SD-label SD
-```
-
-or with low-fidelity embeddings:
-
-```
-python -m multifidelity_gnn.train.train_shallow_high_fidelity --data-path example_data/DR --smiles-column neut-smiles
---DR-label DR --fp-or-pc fp --rf-or-svm rf --task-type regression --save-path out_shallow
---lbl-or-emb emb --SD-EMBS-label STEmbeddings
+```text
+split_data/
+└── AID504724-493011/
+    └── SD/
+        ├── train.csv
+        ├── validate.csv
+        └── test.csv
 ```
 
-## Pre-train on low-fidelity and fine-tune on high-fidelity
-The first step for the supervised pre-training/fine-tuning workflow is to train a low-fidelity model as usual, for example using the same command as above:
+### 3. Train a primary-screen GNN
 
-```
-python -m multifidelity_gnn.train.train_low_fidelity --data-path example_data/SD/SD.csv --low-fidelity-label SD --node-latent-dim 50
---graph-latent-dim 256 --out-dir out_SD --smiles-column neut-smiles --max-atomic-number 53 --max-num-atoms-in-mol 124
---readout set_transformer --id-column CID --monitor-loss-name train_total_loss --use-vgae --num-layers 3 --conv GCN
---use-batch-norm --num-epochs 1 --gnn-intermediate-dim 256 --use-cuda --logging-name AID1445_LF_ST --batch-size 512
---dataloader-num-workers 12 --set-transformer-hidden-dim 1024 --set-transformer-num-heads 16 --set-transformer-num-sabs 2
---set-transformer-dropout 0.0
-```
+The following command trains a GNN on the A3A single-dose screening dataset.
 
-This saves checkpoints (`.ckpt`) for every epoch in the out directory (`CKPT_PATH`). We will use this model as a base for fine-tuning:
-
-```
-python -m multifidelity_gnn.train.train_fine_tune_high_fidelity --high-fidelity-data-path example_data/DR --high-fidelity-label DR
---node-latent-dim 50 --graph-latent-dim 256 --out-dir <OUT_DIR> --smiles-column neut-smiles --max-atomic-number 53
---max-num-atoms-in-mol 124 --readout set_transformer --id-column CID --use-vgae --num-layers 3 --conv GCN --use-batch-norm --gnn-intermediate-dim 256 --use-cuda --logging-name <NAME> --batch-size 512 --dataloader-num-workers 12
---set-transformer-hidden-dim 1024 --set-transformer-num-heads 16 --set-transformer-num-sabs 2 --set-transformer-dropout 0.0
---low-fidelity-ckpt-path <CKPT_PATH> --freeze-vgae
-```
-
-Note that when using the Set Transformer readout the recommended fine-tuning strategy is to freeze the VGAE layers (`--freeze-vgae`). For low-fidelity models using the sum readout, the `--no-freeze-vgae` option should be used instead since the readout function is not learnable.
-
-
-## Multi-fidelity state embedding (MFSE)
-To run the MFSE algorithm with only high-fidelity data:
-
-```
-python -m mfse.train  --high-fi-train-data-path example_data/DR/train.csv
---high-fi-val-data-path example_data/DR/validate.csv  --high-fi-test-data-path example_data/DR/test.csv
---high-fi-batch-size 32 --high-fi-target-label DR --just-high-fi --max-atomic-number 35 --edge-dim 13
---node-latent-dim 50 --edge-latent-dim 50 --fidelity-embedding-dim 16 --use-set2set --smiles-column neut-smiles
---id-column CID --out-dir <OUT_PATH> --logging-name testing-high-fi --task-type regression
---dataloader-num-workers 2 --use-cuda --lr 0.0001 --num-layers 3 --no-use-batch-norm
+```bash
+python -m gnn.train.train_primary_screening \
+    --data-path split_data/AID504724-493011/SD \
+    --primary-screen-label SD \
+    --node-latent-dim 50 \
+    --graph-latent-dim 256 \
+    --out-dir checkpoints \
+    --smiles-column neut-smiles \
+    --max-atomic-number 53 \
+    --max-num-atoms-in-mol 124 \
+    --readout set_transformer \
+    --id-column CID \
+    --monitor-loss-name val_total_loss \
+    --use-vgae \
+    --num-layers 3 \
+    --conv GCN \
+    --use-batch-norm \
+    --num-epochs 10 \
+    --gnn-intermediate-dim 256 \
+    --use-cuda \
+    --logging-name A3A_SD \
+    --batch-size 256 \
+    --dataloader-num-workers 12 \
+    --set-transformer-hidden-dim 1024 \
+    --set-transformer-num-heads 16 \
+    --set-transformer-num-sabs 2 \
+    --set-transformer-dropout 0.2 \
+    --epochs_per_checkpoint 1
 ```
 
-To jointly use the low-fidelity data:
-```
-python -m mfse.train  --high-fi-train-data-path example_data/DR/train.csv
---high-fi-val-data-path example_data/DR/validate.csv  --high-fi-test-data-path example_data/DR/test.csv
---high-fi-batch-size 32 --high-fi-target-label DR --low-fi-data-path example_data/SD/SD.csv
---low-fi-target-label SD --low-fi-batch-size 256 --no-just-high-fi --max-atomic-number 35 --edge-dim 13
---node-latent-dim 50 --edge-latent-dim 50 --fidelity-embedding-dim 16 --use-set2set --smiles-column neut-smiles
---id-column CID --out-dir <OUT_PATH> --logging-name testing-low+high-fi --task-type regression
---dataloader-num-workers 8 --use-cuda --lr 0.0001 --num-layers 3 --no-use-batch-norm
-```
+This example uses a graph convolutional network (GCN) with a variational graph autoencoder (VGAE) component and a Set Transformer readout.
 
+The trained model checkpoints are saved to the `checkpoints/` directory.
 
-## SchNet with more than 2 fidelities
-We have adapted the source code from the paper **Modelling local and general quantum mechanical properties with attention-based pooling** (hosted at [https://github.com/davidbuterez/attention-based-pooling-for-quantum-properties](https://github.com/davidbuterez/attention-based-pooling-for-quantum-properties)) to support multi-fidelity learning with more than 2 fidelities.
+### 4. Generate predictions
 
-To train a baseline model without any augmentations:
+After training, use `predict.py` to generate predictions for the validation dataset.
 
-```
-python -m schnet_multiple_fidelities.train --dataset QM7 --readout sum --lr 0.0001 --batch-size 128 --use-cuda
---target-id 4 --schnet-hidden-channels 256 --schnet-num-filters 256 --schnet-num-interactions 8 --random-seed 23887
---out-dir <OUT_PATH>
+```bash
+python predict.py \
+    --input-csv split_data/AID504724-493011/SD/validate.csv \
+    --train-csv split_data/AID504724-493011/SD/train.csv \
+    --output-csv predictions/AID504724-493011/SD/validate_predictions.csv \
+    --ckpt-path "checkpoints/regression-VGAE-GCN-['SD']-num_layers=3-batch_norm=True-epoch=002-val_total_loss=1.73456.ckpt"
 ```
 
-To train a model augmented with labels (for example ZINDO):
+The checkpoint filename above corresponds to the example training configuration. If you change the training parameters or run configuration, use the checkpoint filename generated by your own training run.
 
-```
-python -m schnet_multiple_fidelities.train --dataset QM7 --readout sum --lr 0.0001 --batch-size 128 --use-cuda
---target-id 4 --schnet-hidden-channels 256 --schnet-num-filters 256 --schnet-num-interactions 8 --random-seed 23887
---out-dir <OUT_PATH> --lbl-or-emb lbl --include zindo --aux-dim 1
-```
+Predictions are written to the specified output CSV file.
 
-With Set Transformer (ST) embeddings from one of the lower fidelities:
-```
-python -m schnet_multiple_fidelities.train --dataset QM7 --readout sum --lr 0.0001 --batch-size 128 --use-cuda
---target-id 4 --schnet-hidden-channels 256 --schnet-num-filters 256 --schnet-num-interactions 8 --random-seed 23887
---out-dir <OUT_PATH> --lbl-or-emb emb --include pbe0 --emb-type st --aux-dim 256
-```
+## Repository structure
 
-
-Or sum embeddings from one of the lower fidelities:
-```
-python -m schnet_multiple_fidelities.train --dataset QM7 --readout sum --lr 0.0001 --batch-size 128 --use-cuda
---target-id 4 --schnet-hidden-channels 256 --schnet-num-filters 256 --schnet-num-interactions 8 --random-seed 23887
---out-dir <OUT_PATH> --lbl-or-emb emb --include pbe0 --emb-type sum --aux-dim 256
-```
-
-Labels from both of the lower fidelities:
-```
-python -m schnet_multiple_fidelities.train --dataset QM7 --readout sum --lr 0.0001 --batch-size 128 --use-cuda
---target-id 4 --schnet-hidden-channels 256 --schnet-num-filters 256 --schnet-num-interactions 8 --random-seed 23887
---out-dir <OUT_PATH> --lbl-or-emb lbl --include both --aux-dim 1
-```
-
-Or embeddings from both of the lower fidelities:
-```
-python -m schnet_multiple_fidelities.train --dataset QM7 --readout sum --lr 0.0001 --batch-size 128 --use-cuda
---target-id 4 --schnet-hidden-channels 256 --schnet-num-filters 256 --schnet-num-interactions 8 --random-seed 23887
---out-dir <OUT_PATH> --lbl-or-emb emb --include both --emb-type st --aux-dim 256
+```text
+hts-gnn/
+├── gnn/
+│   ├── src/
+│   │   ├── chemprop_featurisation.py
+│   │   ├── data_loading.py
+│   │   ├── graph_models.py
+│   │   ├── reporting.py
+│   │   ├── set_transformer_models.py
+│   │   └── set_transformer_modules.py
+│   └── train/
+│       ├── train_primary_screening.py
+│       └── train_fine_tune_confirmatory_screening.py
+├── predictions/
+├── retrieved_data/
+├── split_data/
+├── data_splitting.py
+├── environment.yml
+├── predict.py
+├── pubchem_retrieve.py
+└── README.md
 ```
 
+Model checkpoints are not included in the repository.
 
-## Requirements/installation
-The main dependencies are PyTorch, PyTorch Geometric, PyTorch Lightning, and RDKit. Certain steps also require `pandas`, `numpy`, `scipy`, `sklearn`, and `tqdm`. The install time is determined in large part by the quality of the internet connection, but should take less than 30 minutes on a normal computer.
+## Reference hardware and software
 
-The latest releases of the above work with our code (tested up to PyTorch 2.1 and PyTorch Geometric 2.3). For example:
+The environment and example workflow were tested on the following system:
 
-1. Install a CUDA-enabled version of PyTorch
- ```
-conda install pytorch==1.13.1 torchvision==0.14.1 torchaudio==0.13.1 pytorch-cuda=11.6 -c pytorch -c nvidia
-```
-2. Install PyTorch Geometric
-```
-conda install pyg -c pyg
-```
-3. Install PyTorch Lightning
-```
-pip install "pytorch-lightning==1.9.5"
-```
-4. Install RDKit
-```
-conda install rdkit -c conda-forge
-```
+| Component | Configuration |
+|---|---|
+| Operating system | Ubuntu 26.04.1 LTS |
+| Processor | Intel Xeon W-2135 |
+| CPU cores / threads | 6 cores / 12 threads |
+| Memory | 64 GB RAM |
+| GPU | NVIDIA GeForce RTX 3070 |
+| GPU memory | 8 GB |
+| CUDA build | 13.0 |
+| PyTorch | 2.12.1+cu130 |
+| PyTorch Geometric | 2.8.0 |
+| RDKit | 2024.03.6 |
 
-Note that different versions of RDKit might produce slightly different results when filtering the datasets or when computing Physical-Chemical descriptors.
+The commands above use CUDA acceleration. Users with different hardware may need to adjust GPU settings, batch size, and data-loader worker count.
 
-An example conda environment file is provided in this repository (`env.yaml`).
+## Acknowledgments and references
 
-### Tested versions
-The code was primarily developed and tested on a computer running Ubuntu 21.10, PyTorch 1.10.1 (with CUDA 11.3), PyTorch Geometric 2.0.3, PyTorch Lightning 1.5.7, and RDKit 2021.09.3.
+This repository builds on the work of David Buterez and collaborators, particularly their research on multi-fidelity learning for molecular property prediction and their associated open-source implementations.
 
-The code was also tested on a different Linux platform with PyTorch 1.11.0 (with CUDA 11.3), PyTorch Geometric 2.1.0, PyTorch Lightning 1.6.0, and RDKit 2021.09.4.
+The following repositories and publications provide the methodological and software foundations for this project:
 
-We have also successfully run the code on PyTorch 1.13.1, a nightly version of PyTorch (1.14.0.dev20221026), PyTorch Geometric 2.1.0 (**installed from source, not from pip or conda**, as well as from conda), PyTorch Lightning 1.7.7 and 1.9.4, and RDKit 2022.09.1. We have also tested the code on macOS Ventura (13.0.1) using only the CPU.
+**Software repositories**
 
-### Tested hardware
-The code was tested on an NVIDIA GeForce RTX 3090 24GB GPU (running under Ubuntu 21.10, with driver version 510.73.05), NVIDIA Tesla V100 16GB and 32GB GPUs, and an Apple M1 Max chip (CPU only).
+- Buterez, D. et al. [`mf-pcba`](https://github.com/davidbuterez/mf-pcba). Source code accompanying the MF-PCBA multi-fidelity HTS benchmark.
+- Buterez, D. et al. [`multi-fidelity-gnns-for-drug-discovery-and-quantum-mechanics`](https://github.com/davidbuterez/multi-fidelity-gnns-for-drug-discovery-and-quantum-mechanics). Source code accompanying the multi-fidelity GNN transfer-learning work.
 
-## Citation
+**Publications**
 
-If you use our workflow in your work, a citation to the paper is appreciated:
+1. Buterez, D., Janet, J. P., Kiddle, S. J., & Liò, P. (2023). *MF-PCBA: Multifidelity High-Throughput Screening Benchmarks for Drug Discovery and Machine Learning*. Journal of Chemical Information and Modeling, 63(9), 2667–2678. https://doi.org/10.1021/acs.jcim.2c01569
 
-```
-@Article{Buterez2024,
-    author={Buterez, David
-    and Janet, Jon Paul
-    and Kiddle, Steven J.
-    and Oglic, Dino
-    and Li{\'o}, Pietro},
-    title={Transfer learning with graph neural networks for improved molecular property prediction in the multi-fidelity setting},
-    journal={Nature Communications},
-    year={2024},
-    month={Feb},
-    day={26},
-    volume={15},
-    number={1},
-    pages={1517},
-    issn={2041-1723},
-    doi={10.1038/s41467-024-45566-8},
-    url={https://doi.org/10.1038/s41467-024-45566-8}
-}
-```
+2. Buterez, D., Janet, J. P., Kiddle, S. J., Oglic, D., & Liò, P. (2024). *Transfer learning with graph neural networks for improved molecular property prediction in the multi-fidelity setting*. Nature Communications, 15, 1517. https://doi.org/10.1038/s41467-024-45566-8
+
+Please cite the relevant publications when using methods, datasets, or implementations derived from this work.
+
+**APOBEC3A background**
+
+DeWeerd, R. A. et al. (2022). *Prospectively defined patterns of APOBEC3A mutagenesis are prevalent in human cancers*. Cell Reports, 38(12), 110555. https://doi.org/10.1016/j.celrep.2022.110555
+
+**Data source**
+
+PubChem BioAssay, National Center for Biotechnology Information (NCBI). AID 493011 and AID 504724.
+
+---
+
+## License
+
+This project is distributed under the MIT License. See [LICENSE](LICENSE) for details.
