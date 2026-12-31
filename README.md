@@ -234,6 +234,18 @@ hts-gnn/
 
 Model checkpoints are not included in the repository.
 
+
+## Trained Model
+
+A trained APOBEC3A GNN checkpoint is publicly available on Hugging Face:
+
+**[APOBEC3A HTS GNN – Hugging Face](https://huggingface.co/jlmartin3/apobec3a-hts-gnn)**
+
+The repository includes the trained PyTorch Lightning checkpoint (`model.ckpt`) and a model card describing the architecture, training data, and intended use.
+
+The checkpoint can be used with the inference pipeline provided in this repository. See [`predict.py`](predict.py) for usage instructions.
+
+
 ## Reference hardware and software
 
 The environment and example workflow were tested on the following system:
